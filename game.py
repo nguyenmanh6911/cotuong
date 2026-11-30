@@ -171,37 +171,113 @@ class CoTuongGame:
                     if inside(nr, nc) and self.board[nr][nc] * player <= 0:
                         yield Move((row, col), (nr, nc))
 
-    # kiểm tra tướng có đang bị chiêu không
+    # kiểm tra ô `sq` (đang chứa tướng của đối phương) có bị bên `by` ăn được không.
+    # Quét tia từ chính ô tướng thay vì sinh toàn bộ nước đi của đối phương
+    # (nhanh hơn nhiều lần, kết quả tương đương pseudo_moves(by) có đích == sq).
+    def king_attacked(self, sq, by):
+        board = self.board
+        kr, kc = sq
+        for dr, dc in DIRECTIONS:
+            nr, nc = kr + dr, kc + dc
+            # Xe / Tướng đối mặt: quân đầu tiên gặp trên tia
+            first = None
+            while inside(nr, nc):
+                piece = board[nr][nc]
+                if piece:
+                    first = piece
+                    break
+                nr, nc = nr + dr, nc + dc
+            if first is not None:
+                if first == by * XE:
+                    return True
+                if first == by * VUA and dc == 0:  # hai tướng đối mặt
+                    return True
+                # Pháo: quân đầu tiên là ngòi, quân thứ hai phải là Pháo
+                nr, nc = nr + dr, nc + dc
+                while inside(nr, nc):
+                    piece = board[nr][nc]
+                    if piece:
+                        if piece == by * PHAO:
+                            return True
+                        break
+                    nr, nc = nr + dr, nc + dc
+        # Mã: quân Mã ở (kr - dr, kc - dc), chân mã nằm cạnh quân Mã
+        for dr, dc in ((2, 1), (2, -1), (-2, 1), (-2, -1),
+                       (1, 2), (-1, 2), (1, -2), (-1, -2)):
+            r, c = kr - dr, kc - dc
+            if inside(r, c) and board[r][c] == by * MA:
+                lr = r + (dr // 2 if abs(dr) == 2 else 0)
+                lc = c + (dc // 2 if abs(dc) == 2 else 0)
+                if not board[lr][lc]:
+                    return True
+        # Tốt: đi thẳng (row - by) hoặc ngang khi đã qua sông
+        r = kr + by
+        if inside(r, kc) and board[r][kc] == by * TOT:
+            return True
+        if crossed_river(kr, by):
+            for c in (kc - 1, kc + 1):
+                if inside(kr, c) and board[kr][c] == by * TOT:
+                    return True
+        # Sĩ / Tượng / Tướng (chỉ xảy ra với thế cờ bất thường, giữ cho đúng luật)
+        if palace(kr, kc, by):
+            for dr, dc in ((1, 1), (1, -1), (-1, 1), (-1, -1)):
+                r, c = kr + dr, kc + dc
+                if inside(r, c) and board[r][c] == by * SI:
+                    return True
+            for dr, dc in DIRECTIONS:
+                r, c = kr + dr, kc + dc
+                if inside(r, c) and board[r][c] == by * VUA:
+                    return True
+        if not crossed_river(kr, by):
+            for dr, dc in ((2, 2), (2, -2), (-2, 2), (-2, -2)):
+                r, c = kr - dr, kc - dc
+                if (inside(r, c) and board[r][c] == by * TUONG
+                        and not board[kr - dr // 2][kc - dc // 2]):
+                    return True
+        return False
+
+    # kiểm tra tướng có đang bị chiếu không
     def in_check(self, player):
         king = self.king_square(player)
         if king is None:
             return True
+        return self.king_attacked(king, -player)
 
-        opponent = -player
-        for move in self.pseudo_moves(opponent):
-            if move.dst == king:
-                return True
-
-        return False
+    # nước đi (đã đúng cách đi quân) có để tướng của `player` bị chiếu không?
+    # đi thử trực tiếp trên bàn cờ rồi hoàn tác -> không phải clone
+    def leaves_king_safe(self, move, player, king=None):
+        board = self.board
+        sr, sc = move.src
+        dr, dc = move.dst
+        moving = board[sr][sc]
+        captured = board[dr][dc]
+        if king is None:
+            king = self.king_square(player)
+        if abs(moving) == VUA:
+            king = (dr, dc)
+        board[dr][dc] = moving
+        board[sr][sc] = EMPTY
+        try:
+            return not self.king_attacked(king, -player)
+        finally:
+            board[sr][sc] = moving
+            board[dr][dc] = captured
 
     def legal_moves(self):
-        if self.king_square(RED) is None or self.king_square(BLACK) is None:
+        red_king = self.king_square(RED)
+        black_king = self.king_square(BLACK)
+        if red_king is None or black_king is None:
             return []
         player = self.current_player
+        king = red_king if player == RED else black_king
         valid_moves = []
 
         for move in self.pseudo_moves(player):
             target_row, target_col = move.dst
-            target_piece = self.board[target_row][target_col]
-
-            if abs(target_piece) == VUA:
+            if abs(self.board[target_row][target_col]) == VUA:
                 continue
-            next_game = self._after(move)
-          
-            if next_game.in_check(player):
-                continue
-
-            valid_moves.append(move)
+            if self.leaves_king_safe(move, player, king):
+                valid_moves.append(move)
 
         return valid_moves
 

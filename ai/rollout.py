@@ -208,3 +208,69 @@ def rollout(game, max_steps: int = 14) -> int:
         pass
 
     return EMPTY
+
+
+# ---------------------------------------------------------------------------
+# Hai chiến lược rollout dùng cho thực nghiệm MCTS (cùng giới hạn bước + cùng
+# cách chấm điểm khi hết bước, chỉ khác chính sách chọn nước đi)
+# ---------------------------------------------------------------------------
+CUTOFF_MARGIN = 150  # chênh lệch vật chất tối thiểu để coi là có lợi thế
+
+
+def _cutoff_result(sim_game):
+    """Hết số bước mô phỏng: quyết định kết quả theo chênh lệch vật chất."""
+    from ai.evaluation import evaluate_board
+    diff = evaluate_board(sim_game, RED)
+    if diff > CUTOFF_MARGIN:
+        return RED
+    if diff < -CUTOFF_MARGIN:
+        return BLACK
+    return EMPTY
+
+
+def _random_legal_move(game):
+    """Nước hợp lệ ngẫu nhiên đều; trả None nếu hết nước. Không sinh toàn bộ nước hợp lệ."""
+    from game import VUA
+    player = game.current_player
+    pseudo = list(game.pseudo_moves(player))
+    random.shuffle(pseudo)
+    for move in pseudo:
+        if abs(game.board[move.dst[0]][move.dst[1]]) == VUA:
+            continue
+        if game.leaves_king_safe(move, player):
+            return move
+    return None
+
+
+def random_rollout(game, max_steps: int = 20) -> int:
+    """Random Rollout: đi hoàn toàn ngẫu nhiên giữa các nước hợp lệ."""
+    sim = game.clone()
+    for _ in range(max_steps):
+        outcome = sim.outcome(sim.legal_moves())
+        if outcome is not None:
+            return outcome
+        move = _random_legal_move(sim)
+        if move is None:
+            return -sim.current_player
+        sim = sim._after(move)
+    outcome = sim.outcome()
+    return outcome if outcome is not None else _cutoff_result(sim)
+
+
+def heuristic_rollout(game, max_steps: int = 20) -> int:
+    """Heuristic Rollout: chọn ngẫu nhiên trong top-3 nước theo score_move
+    (ăn quân có lợi, chiếu tướng, tránh bị ăn, vượt sông...)."""
+    sim = game.clone()
+    for _ in range(max_steps):
+        moves = sim.legal_moves()
+        outcome = sim.outcome(moves)
+        if outcome is not None:
+            return outcome
+        scored = sorted(((score_move(sim, m), m) for m in moves),
+                        key=lambda x: x[0], reverse=True)
+        sim = sim._after(random.choice(scored[:3])[1])
+    outcome = sim.outcome()
+    return outcome if outcome is not None else _cutoff_result(sim)
+
+
+ROLLOUTS = {"random": random_rollout, "heuristic": heuristic_rollout}
